@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Web-Swinger City</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+    body { overflow: hidden; background: #0a1128; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    #hud {
+      position: fixed; top: 20px; left: 20px; color: #fff;
+      background: rgba(10, 15, 30, 0.75); padding: 15px 20px;
+      border-radius: 12px; border-left: 4px solid #e61919;
+      backdrop-filter: blur(6px); pointer-events: none; z-index: 10;
+    }
+    #hud h1 { font-size: 18px; letter-spacing: 1px; margin-bottom: 6px; color: #ff3b3b; }
+    #hud p { font-size: 13px; line-height: 1.5; color: #ddd; }
+    #score-box {
+      position: fixed; top: 20px; right: 20px; color: #fff;
+      background: rgba(10, 15, 30, 0.75); padding: 15px 25px;
+      border-radius: 12px; border-right: 4px solid #00f3ff;
+      text-align: right; pointer-events: none; z-index: 10;
+    }
+    #score { font-size: 32px; font-weight: bold; color: #00f3ff; }
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; width: 24px; height: 24px;
+      border: 2px solid rgba(255, 255, 255, 0.7); border-radius: 50%;
+      transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+      transition: transform 0.1s, border-color 0.1s;
+    }
+    #crosshair.locked { border-color: #00ff88; transform: translate(-50%, -50%) scale(1.3); }
+    #start-overlay {
+      position: fixed; inset: 0; background: rgba(5, 10, 20, 0.85);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      color: #fff; z-index: 20; cursor: pointer; text-align: center;
+    }
+    #start-overlay h2 { font-size: 42px; color: #e61919; text-shadow: 0 0 20px rgba(230,25,25,0.6); margin-bottom: 10px; }
+    #start-overlay p { font-size: 18px; color: #ccc; }
+  </style>
+</head>
+<body>
+  <div id="start-overlay">
+    <h2>3D WEB-SWINGER</h2>
+    <p>Click Anywhere to Lock Mouse & Swing Through the City</p>
+  </div>
+
+  <div id="hud">
+    <h1>CONTROLS</h1>
+    <p><b>MOUSE</b>: Look & Aim Web<br>
+       <b>HOLD LEFT CLICK</b>: Shoot Web & Swing<br>
+       <b>SPACEBAR</b>: Web-Zip Launch / Jump<br>
+       <b>W A S D</b>: Air Steering & Swing Pump</p>
+  </div>
+
+  <div id="score-box">
+    <div style="font-size: 12px; letter-spacing: 1px;">RINGS COLLECTED</div>
+    <div id="score">0</div>
+  </div>
+
+  <div id="crosshair"></div>
+
+  <script src="https://cloudflare.com"></script>
+  <script>
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playThwip() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1100, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(200, audioCtx.currentTime + 0.16);
+      gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.16);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + 0.16);
+    }
+
+    function playRingSound() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, audioCtx.currentTime);
+      osc.frequency.setValueAtTime(780, audioCtx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + 0.25);
+    }
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b162c);
+    scene.fog = new THREE.FogExp2(0x0b162c, 0.0022);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const ambientLight = new THREE.AmbientLight(0x6688cc, 0.8);
+    scene.add(ambientLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffddaa, 1.1);
+    sunLight.position.set(100, 250, 100);
+    scene.add(sunLight);
+
+    const groundGeo = new THREE.PlaneGeometry(2000, 2000);
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x11151c });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    const buildings = [];
+    const buildingColors = [0x1b263b, 0x25324b, 0x16213e, 0x2b3a55];
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    for (let x = -450; x <= 450; x += 55) {
+      for (let z = -450; z <= 450; z += 55) {
+        if (Math.abs(x) < 35 && Math.abs(z) < 35) continue;
+        const w = 22 + Math.random() * 14;
+        const d = 22 + Math.random() * 14;
+        const h = 45 + Math.random() * 155;
+        const mat = new THREE.MeshLambertMaterial({
+          color: buildingColors[Math.floor(Math.random() * buildingColors.length)]
+        });
+        const mesh = new THREE.Mesh(boxGeo, mat);
+        mesh.scale.set(w, h, d);
+        mesh.position.set(x + (Math.random() - 0.5) * 8, h / 2, z + (Math.random() - 0.5) * 8);
+        scene.add(mesh);
+        buildings.push(mesh);
+      }
+    }
+
+    const rings = [];
+    const ringGeo = new THREE.TorusGeometry(6, 0.6, 12, 32);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff });
+    let score = 0;
+    const scoreEl = document.getElementById('score');
+
+    function spawnRing(ringMesh) {
+      ringMesh.position.set(
+        (Math.random() - 0.5) * 600,
+        35 + Math.random() * 110,
+        (Math.random() - 0.5) * 600
+      );
+      ringMesh.rotation.y = Math.random() * Math.PI;
+    }
+
+    for (let i = 0; i < 25; i++) {
+      const r = new THREE.Mesh(ringGeo, ringMat);
+      spawnRing(r);
+      scene.add(r);
+      rings.push(r);
+    }
+
+    const player = new THREE.Group();
+    const redMat = new THREE.MeshLambertMaterial({ color: 0xe61919 });
+    const blueMat = new THREE.MeshLambertMaterial({ color: 0x003399 });
+    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.6, 0.6), redMat);
+    player.add(torso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 16), redMat);
+    head.position.set(0, 1.25, 0);
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), whiteMat);
+    eyeL.position.set(-0.18, 0.05, 0.44);
+    eyeL.rotation.z = -0.25;
+    const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), whiteMat);
+    eyeR.position.set(0.18, 0.05, 0.44);
+    eyeR.rotation.z = 0.25;
+    head.add(eyeL, eyeR);
+    player.add(head);
+
+    const armGeo = new THREE.CylinderGeometry(0.16, 0.14, 1.4);
+    const leftArm = new THREE.Mesh(armGeo, redMat);
+    leftArm.position.set(-0.8, 0.2, 0);
+    const rightArm = new THREE.Mesh(armGeo, redMat);
+    rightArm.position.set(0.8, 0.2, 0);
+
+    const legGeo = new THREE.CylinderGeometry(0.2, 0.16, 1.6);
+    const leftLeg = new THREE.Mesh(legGeo, blueMat);
+    leftLeg.position.set(-0.32, -1.5, 0);
+    const rightLeg = new THREE.Mesh(legGeo, blueMat);
+    rightLeg.position.set(0.32, -1.5, 0);
+
+    player.add(leftArm, rightArm, leftLeg, rightLeg);
+    player.position.set(0, 80, 0);
+    scene.add(player);
+
+    const webGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const webMat = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 });
+    const webLine = new THREE.Line(webGeo, webMat);
+    webLine.visible = false;
+    scene.add(webLine);
+
+    const overlay = document.getElementById('start-overlay');
+    const crosshair = document.getElementById('crosshair');
+    let yaw = 0, pitch = -0.15;
+
+    overlay.addEventListener('click', () => {
+      document.body.requestPointerLock();
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement !== document.body) return;
+      yaw -= e.movementX * 0.0025;
+      pitch = Math.max(-1.2, Math.min(1.2, pitch - e.movementY * 0.0025));
+    });
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Space' && !e.repeat) {
+        playThwip();
+        if (state.swinging) {
+          const dir = new THREE.Vector3().subVectors(state.anchor, player.position).normalize();
+          state.vel.addScaledVector(dir, 0.95);
+          state.vel.y += 0.35;
+          state.swinging = false;
+          webLine.visible = false;
+        } else {
+          const forward = new THREE.Vector3(-Math.sin(yaw), 0.45, -Math.cos(yaw)).normalize();
+          state.vel.addScaledVector(forward, 0.75);
+        }
+      }
+    });
+    window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    const state = {
+      vel: new THREE.Vector3(0, 0, -0.4),
+      swinging: false,
+      anchor: new THREE.Vector3(),
+      ropeLen: 0
+    };
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.far = 260;
+
+    window.addEventListener('mousedown', (e) => {
+      if (document.pointerLockElement !== document.body || e.button !== 0) return;
+      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      const hits = raycaster.intersectObjects(buildings);
+      if (hits.length > 0) {
+        playThwip();
+        state.swinging = true;
+        state.anchor.copy(hits[0].point);state.ropeLen = player.position.distanceTo(state.anchor) * 0.92;
+webLine.visible = true;
+}
+});
+window.addEventListener('mouseup', () => {
+state.swinging = false;
+webLine.visible = false;
+});
+window.addEventListener('resize', () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
+function animate() {
+requestAnimationFrame(animate);
+raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+const canAttach = raycaster.intersectObjects(buildings).length > 0;
+crosshair.classList.toggle('locked', canAttach);
+state.vel.y -= 0.018;
+const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+const steerForce = state.swinging ? 0.014 : 0.008;
+if (keys['KeyW']) state.vel.addScaledVector(forward, steerForce);
+if (keys['KeyS']) state.vel.addScaledVector(forward, -steerForce);
+if (keys['KeyD']) state.vel.addScaledVector(right, steerForce);
+if (keys['KeyA']) state.vel.addScaledVector(right, -steerForce);
+player.position.add(state.vel);
+if (state.swinging) {
+const diff = new THREE.Vector3().subVectors(player.position, state.anchor);
+const dist = diff.length();
+if (dist > state.ropeLen) {
+diff.normalize().multiplyScalar(state.ropeLen);
+const targetPos = new THREE.Vector3().addVectors(state.anchor, diff);
+state.vel.add(new THREE.Vector3().subVectors(targetPos, player.position));
+player.position.copy(targetPos);
+}
+const handPos = player.position.clone().add(new THREE.Vector3(0, 0.8, 0));
+webLine.geometry.setFromPoints([handPos, state.anchor]);
+rightArm.rotation.x = Math.PI * 0.85;
+} else {
+rightArm.rotation.x = Math.sin(Date.now() * 0.01) * 0.5;
+}
+if (player.position.y < 2.5) {
+player.position.y = 2.5;
+state.vel.y = Math.max(0, state.vel.y);
+state.vel.multiplyScalar(0.92);
+}
+state.vel.multiplyScalar(0.994);
+player.rotation.y = yaw + Math.PI;
+const speed = state.vel.length();
+player.rotation.x = Math.min(speed * 0.6, 0.85);
+leftLeg.rotation.x = Math.sin(Date.now() * 0.012) * 0.6;
+rightLeg.rotation.x = -Math.sin(Date.now() * 0.012) * 0.6;
+leftArm.rotation.x = -Math.sin(Date.now() * 0.01) * 0.5;
+rings.forEach(ring => {
+ring.rotation.z += 0.02;
+if (player.position.distanceTo(ring.position) < 8) {
+playRingSound();
+score++;
+scoreEl.textContent = score;
+spawnRing(ring);
+}
+});
+const camOffset = new THREE.Vector3(
+Math.sin(yaw) * Math.cos(pitch) * 11,
+-Math.sin(pitch) * 11 + 3,
+Math.cos(yaw) * Math.cos(pitch) * 11
+);
+camera.position.copy(player.position).add(camOffset);
+camera.lookAt(player.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
+renderer.render(scene, camera);
+}
+animate();
